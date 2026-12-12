@@ -15,7 +15,8 @@ device picks them up.
   30 days at the latest.
 - **What the relay can see is delivery information:** a random id for each device, which id
   sent to which, roughly how large each message is, when it arrived, and the token Apple or
-  Google needs to wake the app.
+  Google needs to wake the app. While you add a device with a code it can also read that
+  device's name, for 10 minutes.
 - **A device's id and everything kept with it are deleted after 90 days without use.** Turning
   sync off deletes them at once.
 - **The relay writes no IP address to disk or to a log.** Piru's own relay,
@@ -139,9 +140,12 @@ each other.
 ## What the relay sees
 
 **Blob contents stay sealed.** A blob is one encrypted change. Each change is encrypted on the
-device with a per-change key, wrapped with HPKE to each recipient device. Encryption keys,
-journals, device names, Apple and Google accounts, and the person behind a mailbox never reach
-the relay.
+device with a per-change key, wrapped with HPKE to each recipient device. Private keys, journal
+contents, Apple and Google accounts, and the person behind a mailbox never reach the relay.
+
+**Join messages are readable.** Adding a device with a code is the key exchange itself, so its
+first messages are plain: each device's name, platform, id and public keys, and the journal's
+id. What the two devices tell each other after that is sealed between them.
 
 **What it stores**, and for how long:
 
@@ -153,7 +157,7 @@ the relay.
 | Push token, which the relay hands to Apple or Google | With its mailbox |
 | Peers: the mailboxes a mailbox sent to (at most 256), with the hour of the last send | 30 days after the last send |
 | Last item id of a mailbox, which is an arrival time. Rounded up to the next hour once the mailbox is empty; after items expire unread, within an hour of that | Until about four hours after the mailbox is deleted |
-| Join slot: two mailbox ids and up to 8 messages | The messages 10 minutes; the two ids 10 more, as a tombstone that keeps a spent code spent |
+| Join slot: two mailbox ids and up to 8 messages, the first of them readable (see above) | The messages 10 minutes; the two ids 10 more, as a tombstone that keeps a spent code spent |
 | Sender's network (IPv4 /24, IPv6 /40) on each item, as a number keyed by a secret drawn at start and held in memory | After a restart the number matches no network |
 
 **In memory only:** rate-limit counters, the nonce replay cache, and the time of each mailbox's

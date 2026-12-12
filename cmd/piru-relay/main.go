@@ -22,6 +22,7 @@ import (
 	"github.com/kageroumado/piru-relay/internal/push"
 	"github.com/kageroumado/piru-relay/internal/relay"
 	"github.com/kageroumado/piru-relay/internal/store"
+	"github.com/kageroumado/piru-relay/wire"
 )
 
 func envString(name, def string) string {
@@ -29,6 +30,19 @@ func envString(name, def string) string {
 		return v
 	}
 	return def
+}
+
+// envBool is the boolean in the environment variable name, or def when it is unset.
+func envBool(name string, def bool) (bool, error) {
+	v, ok := os.LookupEnv(name)
+	if !ok {
+		return def, nil
+	}
+	b, err := strconv.ParseBool(v)
+	if err != nil {
+		return false, fmt.Errorf("$%s: %w", name, err)
+	}
+	return b, nil
 }
 
 // envDuration is the duration in the environment variable name, or def when it is unset.
@@ -101,6 +115,8 @@ type config struct {
 	listen         string
 	dataDir        string
 	clientIPHeader string
+	hosts          []string
+	authV1         bool
 	storeBudget    byteSize
 	minFree        byteSize
 	statsInterval  time.Duration
@@ -114,10 +130,16 @@ func parseConfig(args []string) (config, error) {
 	fs.StringVar(&c.listen, "listen", envString("PIRU_RELAY_LISTEN", "127.0.0.1:8787"), "address to listen on; loopback when a reverse proxy is in front ($PIRU_RELAY_LISTEN)")
 	fs.StringVar(&c.dataDir, "data", envString("PIRU_RELAY_DATA", ""), "data directory, required ($PIRU_RELAY_DATA)")
 	fs.StringVar(&c.clientIPHeader, "client-ip-header", envString("PIRU_RELAY_CLIENT_IP_HEADER", ""), "header in which the reverse proxy in front passes the caller's address, such as X-Forwarded-For; needs a loopback -listen ($PIRU_RELAY_CLIENT_IP_HEADER)")
+	var hosts string
+	fs.StringVar(&hosts, "host", envString("PIRU_RELAY_HOST", ""), "the name clients reach this relay by, such as relay.example.org (add :port unless it is 443; several names are separated by commas); requests must be signed for one of them ($PIRU_RELAY_HOST)")
+	authV1, err := envBool("PIRU_RELAY_AUTH_V1", false)
+	if err != nil {
+		return c, err
+	}
+	fs.BoolVar(&c.authV1, "auth-v1", authV1, "also accept requests signed without a host, from Piru 1.18 and older; such a signature is valid on every relay that accepts them ($PIRU_RELAY_AUTH_V1)")
 	// A value in the environment that does not parse is an error, as it is on the command
 	// line: a default taken in its place would leave the operator's limit unset without a word.
 	defaults := relay.DefaultLimits()
-	var err error
 	if c.storeBudget, err = envByteSize("PIRU_RELAY_STORE_BUDGET", defaults.StoreBudget); err != nil {
 		return c, err
 	}
@@ -144,6 +166,20 @@ func parseConfig(args []string) (config, error) {
 	}
 	if c.statsInterval <= 0 {
 		return c, errors.New("-stats-interval must be above zero")
+	}
+	for _, name := range strings.Split(hosts, ",") {
+		if name = strings.TrimSpace(name); name == "" {
+			continue
+		}
+		canonical, ok := wire.CanonicalHost(name)
+		if !ok {
+			return c, fmt.Errorf("-host %q is not a host name with an optional :port", name)
+		}
+		c.hosts = append(c.hosts, canonical)
+	}
+	// With neither, every signed request would be refused.
+	if len(c.hosts) == 0 && !c.authV1 {
+		return c, errors.New("-host is required: the name clients reach this relay by, such as relay.example.org")
 	}
 	host, _, err := net.SplitHostPort(c.listen)
 	if err != nil {
@@ -244,6 +280,8 @@ func run(log *slog.Logger) error {
 		Store:          st,
 		Limits:         limits,
 		ClientIPHeader: cfg.clientIPHeader,
+		Hosts:          cfg.hosts,
+		AuthV1:         cfg.authV1,
 		Pusher:         dispatcher,
 		Logger:         log,
 		FreeBytes:      free,
@@ -287,7 +325,11 @@ func run(log *slog.Logger) error {
 		}
 	}()
 
-	log.Info("piru-relay starting", "listen", cfg.listen, "client_ip_header", cfg.clientIPHeader,
+	if cfg.authV1 {
+		log.Warn("-auth-v1 is on: requests signed without a host are accepted, and such a signature is valid on every relay that accepts them")
+	}
+	log.Info("piru-relay starting", "listen", cfg.listen, "hosts", strings.Join(cfg.hosts, ","), "auth_v1", cfg.authV1,
+		"client_ip_header", cfg.clientIPHeader,
 		"store_budget", cfg.storeBudget.String(), "min_free", cfg.minFree.String(),
 		"apns", ns[push.PlatformAPNs] != nil, "fcm", ns[push.PlatformFCM] != nil)
 	errc := make(chan error, 1)

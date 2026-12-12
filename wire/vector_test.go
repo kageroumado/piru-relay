@@ -58,3 +58,50 @@ func TestAppAuthVector(t *testing.T) {
 		}
 	}
 }
+
+// The same for auth v2 (PiruTests/Fixtures/relay-auth-v2-vector.json in the Piru repo).
+func TestAppAuthV2Vector(t *testing.T) {
+	raw, err := os.ReadFile("testdata/relay-auth-v2-vector.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f struct {
+		Context string `json:"context"`
+		Seed    string `json:"ed25519_seed_hex"`
+		Vectors []struct {
+			Method        string            `json:"method"`
+			Target        string            `json:"target"`
+			Host          string            `json:"host"`
+			Body          string            `json:"body_base64url"`
+			Time          int64             `json:"time"`
+			Nonce         string            `json:"nonce_base64url"`
+			SigningString string            `json:"signing_string_hex"`
+			Headers       map[string]string `json:"headers"`
+		} `json:"vectors"`
+	}
+	if err := json.Unmarshal(raw, &f); err != nil {
+		t.Fatal(err)
+	}
+	if f.Context != AuthContextV2 || len(f.Vectors) == 0 {
+		t.Fatalf("context %q with %d vectors, relay uses %q", f.Context, len(f.Vectors), AuthContextV2)
+	}
+	seed, _ := hex.DecodeString(f.Seed)
+	pub := ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
+	for _, v := range f.Vectors {
+		body, err := Decode(v.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if canonical, ok := CanonicalHost(v.Host); !ok || canonical != v.Host || v.Headers[HeaderHost] != v.Host {
+			t.Errorf("%s %s: host %q is not canonical or differs from its header", v.Method, v.Target, v.Host)
+		}
+		got := SigningStringV2(v.Method, v.Target, strconv.FormatInt(v.Time, 10), v.Nonce, v.Host, body)
+		if hex.EncodeToString(got) != v.SigningString {
+			t.Errorf("%s %s: signing string differs from the fixture's", v.Method, v.Target)
+		}
+		sig, err := Decode(v.Headers[HeaderSignature])
+		if err != nil || !ed25519.Verify(pub, got, sig) {
+			t.Errorf("%s %s: the fixture's signature does not verify", v.Method, v.Target)
+		}
+	}
+}

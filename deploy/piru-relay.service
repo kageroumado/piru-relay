@@ -15,6 +15,9 @@ StateDirectoryMode=0700
 # Loopback, with a TLS reverse proxy in front (deploy/Caddyfile). -client-ip-header names the
 # header that proxy sets to the caller's address; the relay rate-limits by it.
 ExecStart=/usr/local/bin/piru-relay -data /var/lib/piru-relay -listen 127.0.0.1:8787 -client-ip-header X-Forwarded-For
+# The name people type into Piru for this relay. A request is accepted only when it was signed
+# for this name, so one recorded at another relay is worth nothing here.
+Environment=PIRU_RELAY_HOST=relay.example.org
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=40

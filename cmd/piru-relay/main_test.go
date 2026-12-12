@@ -29,10 +29,34 @@ func TestByteSize(t *testing.T) {
 func TestParseConfig(t *testing.T) {
 	// The environment of whoever runs the tests stays out of them.
 	for _, name := range []string{"DATA", "LISTEN", "CLIENT_IP_HEADER", "STORE_BUDGET", "MIN_FREE", "STATS_INTERVAL",
-		"APNS_KEY", "APNS_KEY_ID", "APNS_TEAM_ID", "APNS_TOPIC", "FCM_SERVICE_ACCOUNT"} {
+		"APNS_KEY", "APNS_KEY_ID", "APNS_TEAM_ID", "APNS_TOPIC", "FCM_SERVICE_ACCOUNT", "HOST", "AUTH_V1"} {
 		t.Setenv("PIRU_RELAY_"+name, "")
 		os.Unsetenv("PIRU_RELAY_" + name)
 	}
+
+	// A relay is started with its name, or told to take the signatures that name none.
+	if _, err := parseConfig([]string{"-data", "/tmp/x"}); err == nil {
+		t.Error("a relay with neither -host nor -auth-v1 was accepted")
+	}
+	named, err := parseConfig([]string{"-data", "/tmp/x", "-host", "Relay.Example.org:443, relay.example.org:8443"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(named.hosts) != 2 || named.hosts[0] != "relay.example.org" || named.hosts[1] != "relay.example.org:8443" || named.authV1 {
+		t.Errorf("hosts %q, auth v1 %v", named.hosts, named.authV1)
+	}
+	if _, err := parseConfig([]string{"-data", "/tmp/x", "-host", "https://relay.example.org"}); err == nil {
+		t.Error("a URL was accepted as -host")
+	}
+	if legacy, err := parseConfig([]string{"-data", "/tmp/x", "-auth-v1"}); err != nil || !legacy.authV1 || len(legacy.hosts) != 0 {
+		t.Errorf("-auth-v1 alone: %+v, %v", legacy, err)
+	}
+	t.Setenv("PIRU_RELAY_AUTH_V1", "yes")
+	if _, err := parseConfig([]string{"-data", "/tmp/x", "-host", "relay.example.org"}); err == nil {
+		t.Error("PIRU_RELAY_AUTH_V1=yes was accepted")
+	}
+	os.Unsetenv("PIRU_RELAY_AUTH_V1")
+	t.Setenv("PIRU_RELAY_HOST", "relay.example.org")
 	t.Setenv("PIRU_RELAY_STORE_BUDGET", "2GiB")
 	c, err := parseConfig([]string{"-data", "/tmp/x", "-min-free", "512MiB"})
 	if err != nil {

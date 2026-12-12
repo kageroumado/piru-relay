@@ -79,6 +79,10 @@ type env struct {
 	pusher *recordingPusher
 }
 
+// testHost is the name the tests' relay answers to. Devices sign for it (auth v2); requests
+// signed by hand in these tests are v1 unless they say otherwise.
+const testHost = "relay.test"
+
 func newEnv(t *testing.T, tweak func(*Limits)) *env {
 	return newEnvBehind(t, tweak, false)
 }
@@ -104,7 +108,7 @@ func newEnvBehind(t *testing.T, tweak func(*Limits), behind bool) *env {
 	if behind {
 		header = "CF-Connecting-IP"
 	}
-	r := New(Options{Store: st, Clock: clock, Limits: lim, Pusher: p, ClientIPHeader: header})
+	r := New(Options{Store: st, Clock: clock, Limits: lim, Pusher: p, ClientIPHeader: header, Hosts: []string{testHost}, AuthV1: true})
 	clock.Advance(600 * time.Second)
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
@@ -117,6 +121,7 @@ func (e *env) device() *client.Client {
 		e.t.Fatal(err)
 	}
 	c := client.New(e.srv.URL, key)
+	c.Host = testHost
 	c.HTTP = e.srv.Client()
 	c.Now = e.clock.Now
 	return c
@@ -279,7 +284,7 @@ func TestSignatureVerification(t *testing.T) {
 	var buf bytes.Buffer
 	_, _ = buf.ReadFrom(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != 200 || strings.TrimSpace(buf.String()) != `{"version":1}` {
+	if resp.StatusCode != 200 || strings.TrimSpace(buf.String()) != `{"version":1,"auth":[1,2],"hosts":["relay.test"]}` {
 		t.Errorf("health: %d %s", resp.StatusCode, buf.String())
 	}
 }

@@ -12,12 +12,17 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"strconv"
+	"strings"
 )
 
 // AuthContext is the context string that prefixes every relay request signature. A device key
 // signs nothing bare: each use of the key has its own context, so a relay request signature can
 // never be replayed as a sync batch or a join statement.
 const AuthContext = "glass.kagerou.piru.relay.auth.v1"
+
+// AuthContextV2 is the first line of the signing string of a request that names its relay.
+const AuthContextV2 = "glass.kagerou.piru.relay.auth.v2"
 
 // Request headers carried by every authenticated request.
 const (
@@ -26,6 +31,10 @@ const (
 	HeaderNonce     = "Piru-Nonce"
 	HeaderSignature = "Piru-Signature"
 )
+
+// HeaderHost names the relay a request was signed for, as host[:port] in the form CanonicalHost
+// returns. A request that carries it is signed over SigningStringV2.
+const HeaderHost = "Piru-Host"
 
 // HeaderServerTime carries the relay's clock, in unix seconds, on a 401 whose error is "clock":
 // Piru-Time was too far behind or ahead of it.
@@ -75,6 +84,68 @@ func SigningString(method, target, timestamp, nonce string, body []byte) []byte 
 	b.WriteByte('\n')
 	b.WriteString(hex.EncodeToString(sum[:]))
 	return b.Bytes()
+}
+
+// SigningStringV2 returns the bytes a device signs for a request to one named relay:
+//
+//	glass.kagerou.piru.relay.auth.v2 \n
+//	METHOD \n
+//	target \n
+//	timestamp \n
+//	nonce \n
+//	host \n
+//	hex(SHA-256(body))
+//
+// host is the Piru-Host header value exactly as sent; every other line is as in SigningString.
+// A relay verifies it only for a host it was started with, so the signature is worth nothing
+// to any other relay, where the same key has the same mailbox id.
+func SigningStringV2(method, target, timestamp, nonce, host string, body []byte) []byte {
+	sum := sha256.Sum256(body)
+	var b bytes.Buffer
+	b.Grow(len(AuthContextV2) + len(method) + len(target) + len(timestamp) + len(nonce) + len(host) + 2*sha256.Size + 6)
+	for _, line := range []string{AuthContextV2, method, target, timestamp, nonce, host} {
+		b.WriteString(line)
+		b.WriteByte('\n')
+	}
+	b.WriteString(hex.EncodeToString(sum[:]))
+	return b.Bytes()
+}
+
+// HostMaxLen is the longest host name CanonicalHost accepts, without its port.
+const HostMaxLen = 253
+
+// CanonicalHost returns the one spelling of a relay's host[:port] that is signed and compared:
+// lower case, no trailing dot, and no port when it is 443. It accepts a DNS name or an IPv4
+// address (labels of letters, digits and hyphens that neither start nor end with a hyphen) with
+// an optional decimal port, and nothing else: no scheme, path, user, space or bracketed address.
+func CanonicalHost(s string) (string, bool) {
+	host, port := s, ""
+	if i := strings.LastIndexByte(s, ':'); i >= 0 {
+		host, port = s[:i], s[i+1:]
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 || strconv.Itoa(n) != port {
+			return "", false
+		}
+	}
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	if len(host) == 0 || len(host) > HostMaxLen {
+		return "", false
+	}
+	for _, label := range strings.Split(host, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return "", false
+		}
+		for i := 0; i < len(label); i++ {
+			c := label[i]
+			if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+				return "", false
+			}
+		}
+	}
+	if port == "" || port == "443" {
+		return host, true
+	}
+	return host + ":" + port, true
 }
 
 // MailboxID returns base64url-nopad(SHA-256(public key)), the 43-character mailbox id that a

@@ -464,7 +464,7 @@ func TestReplayAfterRestart(t *testing.T) {
 		t.Fatalf("replay in the same process: %d, want 401", got)
 	}
 	e.clock.Advance(200 * time.Second)
-	restarted := New(Options{Store: e.store, Clock: e.clock, Limits: DefaultLimits()})
+	restarted := New(Options{Store: e.store, Clock: e.clock, Limits: DefaultLimits(), Hosts: []string{testHost}, AuthV1: true})
 	srv2 := httptest.NewServer(restarted)
 	defer srv2.Close()
 	resp := do(srv2.URL)
@@ -697,7 +697,7 @@ func TestFutureSignedRefused(t *testing.T) {
 	// The latest accepted time, now + 2, falls under the next process's start rule.
 	resp := e.send(rawRequest{method: "DELETE", target: "/v1/push", key: key, ts: strconv.FormatInt(now+2, 10)})
 	resp.Body.Close()
-	restarted := New(Options{Store: e.store, Clock: e.clock, Limits: DefaultLimits()})
+	restarted := New(Options{Store: e.store, Clock: e.clock, Limits: DefaultLimits(), Hosts: []string{testHost}, AuthV1: true})
 	srv2 := httptest.NewServer(restarted)
 	defer srv2.Close()
 	e2 := &env{t: t, srv: srv2, relay: restarted, store: e.store, clock: e.clock}

@@ -1,4 +1,4 @@
-// Package client is a Go client for the Piru relay protocol v1. It is what the relay's
+// Package client is a Go client for the Piru relay protocol v1, signing with auth v2. It is what the relay's
 // end-to-end tests drive, and the reference for the app's Swift and Kotlin transports: Sign
 // shows every step of request authentication in order.
 package client
@@ -22,9 +22,14 @@ import (
 // Client talks to one relay as one device.
 type Client struct {
 	BaseURL string // e.g. https://relay.example.org, no trailing slash
-	Key     ed25519.PrivateKey
-	HTTP    *http.Client
-	Now     func() time.Time // defaults to time.Now
+	// Host is the relay's name as requests are signed for it. Empty means BaseURL's host and
+	// port in their canonical spelling (wire.CanonicalHost).
+	Host string
+	// V1 signs without a host, as clients before auth v2 did.
+	V1   bool
+	Key  ed25519.PrivateKey
+	HTTP *http.Client
+	Now  func() time.Time // defaults to time.Now
 }
 
 // New returns a Client for key at baseURL.
@@ -37,14 +42,30 @@ func (c *Client) Mailbox() string {
 	return wire.MailboxID(c.Key.Public().(ed25519.PublicKey))
 }
 
-// Sign adds the four authentication headers to req, whose body is body (nil for none):
+// signedHost is the relay's name as this client signs for it.
+func (c *Client) signedHost() string {
+	if c.Host != "" {
+		return c.Host
+	}
+	if u, err := url.Parse(c.BaseURL); err == nil {
+		if h, ok := wire.CanonicalHost(u.Host); ok {
+			return h
+		}
+	}
+	return ""
+}
+
+// Sign adds the five authentication headers to req, whose body is body (nil for none):
 //
 //  1. Piru-Key: base64url-nopad of the 32-byte Ed25519 public key.
 //  2. Piru-Time: the current unix time in seconds, plain decimal.
 //  3. Piru-Nonce: base64url-nopad of 16 fresh random bytes.
-//  4. Piru-Signature: base64url-nopad of the Ed25519 signature over wire.SigningString of the
+//  4. Piru-Host: the relay's host[:port], lower case, without a port of 443.
+//  5. Piru-Signature: base64url-nopad of the Ed25519 signature over wire.SigningStringV2 of the
 //     method, the request target (path plus "?query" when there is one, exactly as sent), the
-//     time and nonce header values, and the body.
+//     time, nonce and host header values, and the body.
+//
+// With V1 set, Piru-Host is left out and the signature is over wire.SigningString.
 func (c *Client) Sign(req *http.Request, body []byte) {
 	now := time.Now
 	if c.Now != nil {
@@ -55,6 +76,11 @@ func (c *Client) Sign(req *http.Request, body []byte) {
 	ts := strconv.FormatInt(now().Unix(), 10)
 	n := wire.Encode(nonce)
 	msg := wire.SigningString(req.Method, req.URL.RequestURI(), ts, n, body)
+	if !c.V1 {
+		host := c.signedHost()
+		msg = wire.SigningStringV2(req.Method, req.URL.RequestURI(), ts, n, host, body)
+		req.Header.Set(wire.HeaderHost, host)
+	}
 	req.Header.Set(wire.HeaderKey, wire.Encode(c.Key.Public().(ed25519.PublicKey)))
 	req.Header.Set(wire.HeaderTime, ts)
 	req.Header.Set(wire.HeaderNonce, n)

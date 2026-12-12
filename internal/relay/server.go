@@ -208,8 +208,14 @@ type Options struct {
 	// caller's address (X-Forwarded-For, CF-Connecting-IP). Empty means the socket peer is the
 	// caller.
 	ClientIPHeader string
-	Pusher         Pusher
-	Logger         *slog.Logger
+	// Hosts are the names clients reach this relay by, each as wire.CanonicalHost spells it. A
+	// request signed for one of them (auth v2) is accepted; with none, no v2 request is.
+	Hosts []string
+	// AuthV1 also accepts requests signed without a host (auth v1). Such a signature verifies
+	// on every relay that accepts v1, so it is for clients older than v2 only.
+	AuthV1 bool
+	Pusher Pusher
+	Logger *slog.Logger
 	// FreeBytes reports the space left on the data directory's file system; nil skips the
 	// MinFreeBytes check.
 	FreeBytes func() (int64, error)
@@ -221,6 +227,8 @@ type Server struct {
 	clock    Clock
 	lim      Limits
 	ipHeader string
+	hosts    []string
+	authV1   bool
 	pusher   Pusher
 	log      *slog.Logger
 	free     func() (int64, error)
@@ -254,6 +262,9 @@ type Server struct {
 
 type counters struct {
 	requests, authFailures, sends, delivered, acked, joins, errors atomic.Int64
+	// authV1 counts accepted requests signed without a host: when it stays at zero, no client
+	// older than v2 is left and AuthV1 can be turned off.
+	authV1 atomic.Int64
 	// headerUnread counts requests whose configured client-address header was absent or held
 	// no address: those callers all share the proxy's own rate-limit key.
 	headerUnread atomic.Int64
@@ -304,6 +315,7 @@ func New(o Options) *Server {
 	}
 	s := &Server{
 		store: o.Store, clock: o.Clock, lim: lim, ipHeader: o.ClientIPHeader,
+		hosts: o.Hosts, authV1: o.AuthV1,
 		pusher: o.Pusher, log: o.Logger, free: o.FreeBytes,
 		started:    o.Clock.Now().Unix(),
 		mux:        http.NewServeMux(),
@@ -442,7 +454,10 @@ func (s *Server) joinLimit(mailbox string, ip ipKeys) bool {
 // headers alone can rule out is refused before a byte of the body is read:
 //
 //  1. the four Piru headers are present once each and well formed, and the key is a point of
-//     large order (smallOrder);
+//     large order (smallOrder). A request with Piru-Host is v2: the header is there once and
+//     names one of this relay's Hosts (401 "host" otherwise). The request's own Host header
+//     plays no part, since whoever replays a request chooses it and a proxy may rewrite it. A
+//     request without Piru-Host is v1, accepted only with AuthV1;
 //  2. Piru-Time is at most ClockSkew behind the relay's clock and at most futureMargin ahead
 //     of it (401 "clock" with Piru-Server-Time otherwise), and later than this process's start
 //     + futureMargin (503 with Retry-After otherwise). Together these cover replays across a
@@ -457,7 +472,7 @@ func (s *Server) joinLimit(mailbox string, ip ipKeys) bool {
 //  5. the body is read, capped at bodyMax (413 beyond it, for a body sent without a length); its
 //     upload reservation stays held until the handler takes a send slot, starts a long-poll or
 //     returns (request.releaseUpload);
-//  6. the signature verifies over wire.SigningString;
+//  6. the signature verifies over wire.SigningStringV2 (v2) or wire.SigningString (v1);
 //  7. Piru-Time is still within ClockSkew after the body arrived;
 //  8. the mailbox is within its request rate and limit (the endpoint's own rate check) passes,
 //     before anything is recorded;
@@ -483,6 +498,17 @@ func (s *Server) authed(bodyMax int64, limit rateCheck, next handler) http.Handl
 		nonce, ok3 := s.header(r, wire.HeaderNonce)
 		sigText, ok4 := s.header(r, wire.HeaderSignature)
 		if !ok || !ok2 || !ok3 || !ok4 {
+			refuse(http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		signedHost, v2 := "", len(r.Header.Values(wire.HeaderHost)) > 0
+		if v2 {
+			var one bool
+			if signedHost, one = s.header(r, wire.HeaderHost); !one || !s.answersTo(signedHost) {
+				refuse(http.StatusUnauthorized, "host")
+				return
+			}
+		} else if !s.authV1 {
 			refuse(http.StatusUnauthorized, "unauthorized")
 			return
 		}
@@ -554,7 +580,11 @@ func (s *Server) authed(bodyMax int64, limit rateCheck, next handler) http.Handl
 			writeError(w, http.StatusBadRequest, "unreadable body")
 			return
 		}
-		if !ed25519.Verify(ed25519.PublicKey(pub), wire.SigningString(r.Method, target, ts, nonce, body), sig) {
+		signed := wire.SigningString(r.Method, target, ts, nonce, body)
+		if v2 {
+			signed = wire.SigningStringV2(r.Method, target, ts, nonce, signedHost, body)
+		}
+		if !ed25519.Verify(ed25519.PublicKey(pub), signed, sig) {
 			s.unauthorized(w)
 			return
 		}
@@ -596,6 +626,9 @@ func (s *Server) authed(bodyMax int64, limit rateCheck, next handler) http.Handl
 		if err != nil {
 			s.internal(w, "touch", err)
 			return
+		}
+		if !v2 {
+			s.stats.authV1.Add(1)
 		}
 		next(w, r, &request{
 			mailbox: mailbox, body: body, now: now, ip: ip, network: s.networkTag(ip), releaseUpload: releaseUpload,
@@ -718,8 +751,33 @@ func parseUnix(s string) (int64, bool) {
 	return v, err == nil
 }
 
+// answersTo reports whether host, as a request sent it in Piru-Host, is one of this relay's
+// names. The comparison is exact: clients send the canonical spelling.
+func (s *Server) answersTo(host string) bool {
+	for _, h := range s.hosts {
+		if h == host {
+			return true
+		}
+	}
+	return false
+}
+
+// health tells a client what it needs before its first signed request: the signature versions
+// accepted here and, for v2, the names it may sign for. A client that reached this relay under
+// a name missing from hosts would have every request refused, and learns so here.
 func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]int{"version": 1})
+	answer := struct {
+		Version int      `json:"version"`
+		Auth    []int    `json:"auth"`
+		Hosts   []string `json:"hosts,omitempty"`
+	}{Version: 1, Auth: []int{}, Hosts: s.hosts}
+	if s.authV1 {
+		answer.Auth = append(answer.Auth, 1)
+	}
+	if len(s.hosts) > 0 {
+		answer.Auth = append(answer.Auth, 2)
+	}
+	writeJSON(w, http.StatusOK, answer)
 }
 
 // decodeJSON decodes exactly one JSON object with no unknown fields and nothing after it.
@@ -870,6 +928,7 @@ func (s *Server) LogStats() {
 	attrs := []any{
 		"requests", s.stats.requests.Load(),
 		"auth_failures", s.stats.authFailures.Load(),
+		"auth_v1", s.stats.authV1.Load(),
 		"sends", s.stats.sends.Load(),
 		"delivered", s.stats.delivered.Load(),
 		"acked", s.stats.acked.Load(),

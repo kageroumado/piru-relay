@@ -45,8 +45,8 @@ sequenceDiagram
 One static binary, one SQLite file, no accounts. Go 1.27.1 or later builds it:
 
 ```bash
-go run ./cmd/piru-relay -data /tmp/piru-relay-dev
-curl -s http://127.0.0.1:8787/v1/health        # {"version":1}
+go run ./cmd/piru-relay -data /tmp/piru-relay-dev -host localhost:8787
+curl -s http://127.0.0.1:8787/v1/health        # {"version":1,"auth":[2],"hosts":["localhost:8787"]}
 ```
 
 ## Run your own
@@ -59,8 +59,9 @@ script refuses a checkout with uncommitted changes.
 1. Install Caddy and put `deploy/Caddyfile` in `/etc/caddy/Caddyfile` with your host name in
    place of `relay.example.org`.
 2. Install `deploy/piru-relay.service` as `/etc/systemd/system/piru-relay.service` and run
-   `sudo systemctl daemon-reload && sudo systemctl enable piru-relay`. Set
-   `PIRU_RELAY_STORE_BUDGET` and `PIRU_RELAY_MIN_FREE` in it to fit your disk.
+   `sudo systemctl daemon-reload && sudo systemctl enable piru-relay`. Set `PIRU_RELAY_HOST`
+   in it to your host name, and `PIRU_RELAY_STORE_BUDGET` and `PIRU_RELAY_MIN_FREE` to fit your
+   disk.
 3. From a checkout on a machine with Go and a C compiler (the tests run under the race
    detector): `RELAY_SSH=user@host deploy/deploy.sh`. It runs the tests, builds for
    `linux/amd64` (`RELAY_GOARCH=arm64` for ARM), installs the binary, restarts the service, checks
@@ -85,6 +86,8 @@ Each flag is also read from its environment variable; the flag wins.
 |---|---|---|
 | `-data` | `PIRU_RELAY_DATA` | required; the directory that holds `relay.db` |
 | `-listen` | `PIRU_RELAY_LISTEN` | `127.0.0.1:8787` |
+| `-host` | `PIRU_RELAY_HOST` | required; the name clients reach the relay by |
+| `-auth-v1` | `PIRU_RELAY_AUTH_V1` | off |
 | `-client-ip-header` | `PIRU_RELAY_CLIENT_IP_HEADER` | none: the socket peer is the caller |
 | `-store-budget` | `PIRU_RELAY_STORE_BUDGET` | `6GiB` |
 | `-min-free` | `PIRU_RELAY_MIN_FREE` | `4GiB` |
@@ -92,6 +95,14 @@ Each flag is also read from its environment variable; the flag wins.
 | `-apns-key`, `-apns-key-id`, `-apns-team-id`, `-apns-topic` | `PIRU_RELAY_APNS_*` | APNs off unless all four are set |
 | `-fcm-service-account` | `PIRU_RELAY_FCM_SERVICE_ACCOUNT` | FCM off unless set |
 
+- **`-host`** is the relay's name as clients know it: `relay.example.org`, with `:port` unless
+  the port is 443. Several names are separated by commas. A client signs each request for the
+  name it used, and the relay accepts the request only when that name is one of these. The
+  relay compares the signed name with this flag and never with the request's `Host` header, so
+  a proxy in front may rewrite `Host` freely. `GET /v1/health` lists the names.
+- **`-auth-v1`** also accepts requests signed without a name, which Piru 1.18 and older send.
+  Such a signature is valid on every relay that accepts them, so leave it off unless those
+  builds use your relay. The stats line counts them as `auth_v1`.
 - **`-client-ip-header`** names the header your reverse proxy sets to the caller's address
   (`X-Forwarded-For` from Caddy, `CF-Connecting-IP` behind Cloudflare). The relay rate-limits by
   the last address in it and accepts the flag only with a loopback `-listen`. Whoever can reach
@@ -178,7 +189,8 @@ The write-ahead log beside it (at most 64 MiB) can hold a copy until later write
 
 Protocol v1. JSON bodies carry bytes as base64url without padding. `wire/` holds what both sides
 compute byte for byte, `client/` is the Go client the tests drive, which shows request signing
-step by step, and `wire/testdata/relay-auth-vector.json` is the fixture the app's tests pin too.
+step by step, and `wire/testdata/relay-auth-vector.json` and `relay-auth-v2-vector.json` are the fixtures the app's
+tests pin too.
 
 ### Authentication
 
@@ -189,19 +201,27 @@ except `GET /v1/health` carries:
 Piru-Key:       <base64url ed25519 public key, 32 bytes>
 Piru-Time:      <unix seconds>
 Piru-Nonce:     <base64url, 16 random bytes>
+Piru-Host:      <the relay's name: host[:port], lower case, no port when it is 443>
 Piru-Signature: <base64url ed25519 signature>
 ```
 
 The signature covers these lines joined by `\n`, with no trailing newline:
 
 ```
-glass.kagerou.piru.relay.auth.v1
+glass.kagerou.piru.relay.auth.v2
 METHOD
 /path?query, exactly as sent
 Piru-Time
 Piru-Nonce, as its base64url text
+Piru-Host
 lowercase hex SHA-256 of the body
 ```
+
+- **The signature names its relay.** A mailbox id is the same on every relay, so a request
+  that named none could be recorded by one relay and sent to another. A `Piru-Host` that is
+  not one of the relay's `-host` names gets 401 `"host"`.
+- A request without `Piru-Host` is signed the older way (context `…auth.v1`, no host line)
+  and gets 401 unless the relay runs with `-auth-v1`.
 
 - The first authenticated request creates the mailbox. One address creates at most 30 an hour.
 - A time more than 300 s behind or 2 s ahead of the relay's clock gets 401 `"clock"` with
@@ -215,7 +235,7 @@ lowercase hex SHA-256 of the body
 
 | Method and path | Body | Answer |
 |---|---|---|
-| `GET /v1/health` | | `{"version":1}` |
+| `GET /v1/health` | | `{"version":1,"auth":[2],"hosts":["relay.example.org"]}`: the signature versions accepted and the relay's names |
 | `POST /v1/send` | `{"to":[mailbox…],"blob":b64}` | `{}` · `{"full":[mailbox…]}` · 413 · 429 · 503 · 507 |
 | `GET /v1/inbox?wait=0…25&after=<id>` | | `{"items":[{"id","from","blob"}]}` · 503 |
 | `POST /v1/ack` | `{"ids":[…]}` | 204 |

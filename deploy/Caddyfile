@@ -1,0 +1,43 @@
+# Caddy site for a Piru relay: TLS in front of the loopback listener. Put your host name in place
+# of relay.example.org; Caddy gets and renews the certificate.
+#
+# NO ACCESS LOG. This block has no `log` directive and must never get one: the relay's
+# privacy promise is that nobody records when a mailbox is used or from which address,
+# and Caddy writes access logs only for sites that ask for one.
+#
+# Caddy sets X-Forwarded-For to the address it accepted the connection from, so the relay runs
+# with `-client-ip-header X-Forwarded-For`. With a CDN in front of Caddy that address is the
+# CDN's: name the CDN's own client-address header instead, and let only the CDN reach Caddy,
+# since anyone who can reach it directly can write that header themselves.
+relay.example.org {
+    header {
+        -Server
+        X-Content-Type-Options nosniff
+        X-Frame-Options DENY
+        Referrer-Policy no-referrer
+        Cache-Control no-store
+    }
+
+    handle /v1/* {
+        # A 1 MiB blob is ~1.4 MB as base64 JSON; the relay caps the body at 1,404,096 bytes
+        # itself, this only stops anything larger at the edge.
+        request_body {
+            max_size 1500KB
+        }
+        # The relay checks the signature over the request target exactly as sent, so nothing
+        # here may rewrite the path or query. Long-polls hold a request up to 25 s.
+        reverse_proxy 127.0.0.1:8787
+    }
+
+    handle {
+        respond 404
+    }
+
+    # Every error goes through this route. Without one, Caddy logs each proxy error (a 502
+    # while the relay restarts, say) at ERROR with the whole request: Piru-Key, the signature,
+    # the caller's address and the URI with its slot id. A handled error is logged at DEBUG
+    # only, which a default Caddy does not keep. README.md, "Run your own", has the check.
+    handle_errors {
+        respond {err.status_code}
+    }
+}

@@ -1,0 +1,72 @@
+# systemd unit for a Piru relay (systemd 247 or later). Install as
+# /etc/systemd/system/piru-relay.service, then `systemctl daemon-reload && systemctl enable
+# piru-relay`; deploy/deploy.sh installs the binary and starts it.
+[Unit]
+Description=Piru sync relay: end-to-end encrypted mailboxes for Piru devices
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# A transient user per start; StateDirectory hands it /var/lib/piru-relay (mode 0700).
+DynamicUser=yes
+StateDirectory=piru-relay
+StateDirectoryMode=0700
+# Loopback, with a TLS reverse proxy in front (deploy/Caddyfile). -client-ip-header names the
+# header that proxy sets to the caller's address; the relay rate-limits by it.
+ExecStart=/usr/local/bin/piru-relay -data /var/lib/piru-relay -listen 127.0.0.1:8787 -client-ip-header X-Forwarded-For
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=40
+
+# Storage. The defaults suit a host with about 25 GB of disk: the database stays under 6 GiB
+# and a send must leave 4 GiB free on the file system.
+#Environment=PIRU_RELAY_STORE_BUDGET=6GiB
+#Environment=PIRU_RELAY_MIN_FREE=4GiB
+
+# Push wakes, for the operator of an app build that has its own push credentials (README.md,
+# "Push"). LoadCredential copies each file into a private directory only this service can read
+# (%d); the key files on disk stay root-only (0600).
+#LoadCredential=apns-key:/etc/piru-relay/AuthKey.p8
+#Environment=PIRU_RELAY_APNS_KEY=%d/apns-key
+#Environment=PIRU_RELAY_APNS_KEY_ID=ABC123DEFG
+#Environment=PIRU_RELAY_APNS_TEAM_ID=TEAM123456
+#Environment=PIRU_RELAY_APNS_TOPIC=com.example.app
+#LoadCredential=fcm.json:/etc/piru-relay/fcm.json
+#Environment=PIRU_RELAY_FCM_SERVICE_ACCOUNT=%d/fcm.json
+
+# Sandboxing.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+PrivateUsers=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+ProcSubset=pid
+RestrictSUIDSGID=true
+RestrictRealtime=true
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+UMask=0077
+# The relay's own bounds (upload pool, send and inbox slots, long-poll and nonce caps) keep it
+# near 240 MB at worst. GOMEMLIMIT makes the collector work hard before the cgroup limit, and
+# MemoryMax ends the relay rather than letting it push other services into OOM.
+Environment=GOMEMLIMIT=320MiB
+MemoryMax=400M
+
+[Install]
+WantedBy=multi-user.target

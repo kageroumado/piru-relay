@@ -1,0 +1,5 @@
+# A binary built in place, and a data directory's files.
+/piru-relay
+*.db
+*.db-wal
+*.db-shm

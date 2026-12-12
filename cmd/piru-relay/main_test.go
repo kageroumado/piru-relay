@@ -1,0 +1,72 @@
+package main
+
+import (
+	"os"
+	"testing"
+)
+
+func TestByteSize(t *testing.T) {
+	for in, want := range map[string]int64{
+		"0": 0, "4096": 4096, "512KiB": 512 << 10, "256MiB": 256 << 20, "6GiB": 6 << 30, "6 GiB": 6 << 30,
+	} {
+		got, err := parseByteSize(in)
+		if err != nil || int64(got) != want {
+			t.Errorf("parseByteSize(%q) = %d, %v; want %d", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"", "GiB", "-1", "1.5GiB", "6GB", "6gib", "9223372036854775807GiB"} {
+		if got, err := parseByteSize(in); err == nil {
+			t.Errorf("parseByteSize(%q) = %d, want an error", in, got)
+		}
+	}
+	for in, want := range map[byteSize]string{6 << 30: "6GiB", 1536 << 20: "1536MiB", 4096: "4KiB", 1000: "1000", 0: "0"} {
+		if got := in.String(); got != want {
+			t.Errorf("byteSize(%d).String() = %q, want %q", int64(in), got, want)
+		}
+	}
+}
+
+func TestParseConfig(t *testing.T) {
+	// The environment of whoever runs the tests stays out of them.
+	for _, name := range []string{"DATA", "LISTEN", "CLIENT_IP_HEADER", "STORE_BUDGET", "MIN_FREE", "STATS_INTERVAL",
+		"APNS_KEY", "APNS_KEY_ID", "APNS_TEAM_ID", "APNS_TOPIC", "FCM_SERVICE_ACCOUNT"} {
+		t.Setenv("PIRU_RELAY_"+name, "")
+		os.Unsetenv("PIRU_RELAY_" + name)
+	}
+	t.Setenv("PIRU_RELAY_STORE_BUDGET", "2GiB")
+	c, err := parseConfig([]string{"-data", "/tmp/x", "-min-free", "512MiB"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.storeBudget != 2<<30 || c.minFree != 512<<20 {
+		t.Errorf("store budget %d, min free %d", c.storeBudget, c.minFree)
+	}
+	if c.clientIPHeader != "" {
+		t.Errorf("client-address header %q without the flag", c.clientIPHeader)
+	}
+
+	// The header is trusted, so only a listener the reverse proxy alone can reach may use it.
+	if _, err := parseConfig([]string{"-data", "/tmp/x", "-listen", "0.0.0.0:8787", "-client-ip-header", "X-Forwarded-For"}); err == nil {
+		t.Error("a public listener accepted -client-ip-header")
+	}
+	if _, err := parseConfig([]string{"-data", "/tmp/x", "-listen", "[::1]:8787", "-client-ip-header", "X-Forwarded-For"}); err != nil {
+		t.Errorf("a loopback listener refused -client-ip-header: %v", err)
+	}
+	if _, err := parseConfig([]string{"-listen", "127.0.0.1:8787"}); err == nil {
+		t.Error("no -data was accepted")
+	}
+	if _, err := parseConfig([]string{"-data", "/tmp/x", "-stats-interval", "0"}); err == nil {
+		t.Error("a zero -stats-interval was accepted")
+	}
+
+	// A size or duration in the environment that does not parse stops the start.
+	t.Setenv("PIRU_RELAY_MIN_FREE", "500MB")
+	if _, err := parseConfig([]string{"-data", "/tmp/x"}); err == nil {
+		t.Error("PIRU_RELAY_MIN_FREE=500MB was accepted")
+	}
+	t.Setenv("PIRU_RELAY_MIN_FREE", "500MiB")
+	t.Setenv("PIRU_RELAY_STATS_INTERVAL", "fifteen")
+	if _, err := parseConfig([]string{"-data", "/tmp/x"}); err == nil {
+		t.Error("PIRU_RELAY_STATS_INTERVAL=fifteen was accepted")
+	}
+}

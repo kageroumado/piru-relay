@@ -177,9 +177,9 @@ func parseConfig(args []string) (config, error) {
 		}
 		c.hosts = append(c.hosts, canonical)
 	}
-	// With neither, every signed request would be refused.
-	if len(c.hosts) == 0 && !c.authV1 {
-		return c, errors.New("-host is required: the name clients reach this relay by, such as relay.example.org")
+	// Without a name no v2 request is accepted, and v2 is all a current client sends.
+	if len(c.hosts) == 0 {
+		return c, errors.New("-host is required: the name clients reach this relay by, such as relay.example.org ($PIRU_RELAY_HOST)")
 	}
 	host, _, err := net.SplitHostPort(c.listen)
 	if err != nil {

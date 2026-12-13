@@ -66,8 +66,15 @@ func TestAppAuthV2Vector(t *testing.T) {
 		t.Fatal(err)
 	}
 	var f struct {
-		Context string `json:"context"`
-		Seed    string `json:"ed25519_seed_hex"`
+		Context   string `json:"context"`
+		Seed      string `json:"ed25519_seed_hex"`
+		Canonical struct {
+			Accepted []struct {
+				Input     string `json:"input"`
+				Canonical string `json:"canonical"`
+			} `json:"accepted"`
+			Rejected []string `json:"rejected"`
+		} `json:"canonical_host"`
 		Vectors []struct {
 			Method        string            `json:"method"`
 			Target        string            `json:"target"`
@@ -84,6 +91,19 @@ func TestAppAuthV2Vector(t *testing.T) {
 	}
 	if f.Context != AuthContextV2 || len(f.Vectors) == 0 {
 		t.Fatalf("context %q with %d vectors, relay uses %q", f.Context, len(f.Vectors), AuthContextV2)
+	}
+	if len(f.Canonical.Accepted) == 0 || len(f.Canonical.Rejected) == 0 {
+		t.Fatal("the fixture has no canonical_host cases")
+	}
+	for _, c := range f.Canonical.Accepted {
+		if got, ok := CanonicalHost(c.Input); !ok || got != c.Canonical {
+			t.Errorf("CanonicalHost(%q) = %q, %v; the fixture says %q", c.Input, got, ok, c.Canonical)
+		}
+	}
+	for _, in := range f.Canonical.Rejected {
+		if got, ok := CanonicalHost(in); ok {
+			t.Errorf("CanonicalHost(%q) = %q; the fixture rejects it", in, got)
+		}
 	}
 	seed, _ := hex.DecodeString(f.Seed)
 	pub := ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)

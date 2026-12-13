@@ -116,8 +116,13 @@ const HostMaxLen = 253
 
 // CanonicalHost returns the one spelling of a relay's host[:port] that is signed and compared:
 // lower case, no trailing dot, and no port when it is 443. It accepts a DNS name or an IPv4
-// address (labels of letters, digits and hyphens that neither start nor end with a hyphen) with
-// an optional decimal port, and nothing else: no scheme, path, user, space or bracketed address.
+// address (labels of ASCII letters, digits and hyphens that neither start nor end with a
+// hyphen) with an optional decimal port, and nothing else: no scheme, path, user, space,
+// bracketed address or character outside ASCII. Only A to Z change case, byte by byte, so every
+// language's port of this function agrees whatever its locale.
+//
+// The name is that of an https relay. A client that reaches one over plain http, as a local
+// test does, names the port even when it is 80.
 func CanonicalHost(s string) (string, bool) {
 	host, port := s, ""
 	if i := strings.LastIndexByte(s, ':'); i >= 0 {
@@ -127,10 +132,17 @@ func CanonicalHost(s string) (string, bool) {
 			return "", false
 		}
 	}
-	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	host = strings.TrimSuffix(host, ".")
 	if len(host) == 0 || len(host) > HostMaxLen {
 		return "", false
 	}
+	lower := []byte(host)
+	for i, c := range lower {
+		if c >= 'A' && c <= 'Z' {
+			lower[i] = c + ('a' - 'A')
+		}
+	}
+	host = string(lower)
 	for _, label := range strings.Split(host, ".") {
 		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
 			return "", false

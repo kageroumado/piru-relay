@@ -149,12 +149,16 @@ func TestAuthVersionsDoNotMix(t *testing.T) {
 	if got, body := deliver(t, e.srv.URL, twice); got != http.StatusUnauthorized || body != `{"error":"host"}` {
 		t.Fatalf("two Piru-Host headers: %d %s, want 401 host", got, body)
 	}
-	for _, name := range []string{"RELAY.TEST", "relay.test.", "relay.test:443", ""} {
-		r := signFor(e, key, "GET", "/v1/inbox", testHost)
-		r.headers[wire.HeaderHost] = []string{name}
-		if got, _ := deliver(t, e.srv.URL, r); got != http.StatusUnauthorized {
-			t.Fatalf("Piru-Host %q: %d, want 401 (only the canonical spelling is a name)", name, got)
+	// The relay matches the canonical spelling and nothing else, even correctly signed.
+	for _, name := range []string{"RELAY.TEST", "relay.test.", "relay.test:443", "relay.test:80"} {
+		if got, body := deliver(t, e.srv.URL, signFor(e, key, "GET", "/v1/inbox", name)); got != http.StatusUnauthorized || body != `{"error":"host"}` {
+			t.Fatalf("a request signed for %q: %d %s, want 401 host", name, got, body)
 		}
+	}
+	empty := signFor(e, key, "GET", "/v1/inbox", testHost)
+	empty.headers[wire.HeaderHost] = []string{""}
+	if got, body := deliver(t, e.srv.URL, empty); got != http.StatusUnauthorized || body != `{"error":"host"}` {
+		t.Fatalf("an empty Piru-Host: %d %s, want 401 host", got, body)
 	}
 }
 
@@ -185,5 +189,54 @@ func TestHealthNamesTheRelay(t *testing.T) {
 	}
 	if got, body := deliver(t, unnamed.URL, signFor(e, key, "GET", "/v1/inbox", testHost)); got != http.StatusUnauthorized || body != `{"error":"host"}` {
 		t.Errorf("a v2 request at a relay without a name: %d %s, want 401 host", got, body)
+	}
+}
+
+// A device signs for the address it dials: the reference client derives the name from its base
+// URL, a relay started under that name accepts it, and a base URL without a name signs nothing.
+func TestClientSignsForTheAddressItDials(t *testing.T) {
+	e := newEnv(t, nil)
+	c := e.device()
+	c.Host = ""
+	if host, err := c.SignedHost(); err != nil || "http://"+host != e.srv.URL {
+		t.Fatalf("signed host %q, %v for %s", host, err, e.srv.URL)
+	}
+	// e's relay is named relay.test, so the dialed address is refused there...
+	if _, err := c.Inbox(ctx, 0); status(err) != http.StatusUnauthorized {
+		t.Fatalf("a request signed for the dialed address at a relay under another name: %v", err)
+	}
+	// ...and accepted by a relay started under the address its clients dial.
+	srv := httptest.NewUnstartedServer(nil)
+	srv.Config.Handler = New(Options{
+		Store: e.store, Clock: e.clock, Limits: DefaultLimits(), Hosts: []string{srv.Listener.Addr().String()},
+	})
+	srv.Start()
+	t.Cleanup(srv.Close)
+	e.clock.Advance(10 * time.Second)
+	c.BaseURL, c.HTTP = srv.URL, srv.Client()
+	if _, err := c.Inbox(ctx, 0); err != nil {
+		t.Fatalf("a request signed for the dialed address at the relay of that name: %v", err)
+	}
+
+	for base, want := range map[string]string{
+		"https://relay.example.org":      "relay.example.org",
+		"https://Relay.Example.org:443/": "relay.example.org",
+		"https://relay.example.org:8443": "relay.example.org:8443",
+		"http://relay.lan":               "relay.lan:80",
+		"http://relay.lan:8787":          "relay.lan:8787",
+	} {
+		c.BaseURL = base
+		if got, err := c.SignedHost(); err != nil || got != want {
+			t.Errorf("SignedHost of %s = %q, %v; want %q", base, got, err, want)
+		}
+	}
+	for _, base := range []string{"relay.example.org", "https://[::1]:8787", "ftp://relay.example.org", ""} {
+		c.BaseURL = base
+		if got, err := c.SignedHost(); err == nil {
+			t.Errorf("SignedHost of %q = %q, want an error", base, got)
+		}
+		if _, err := c.Inbox(ctx, 0); err == nil {
+			t.Errorf("a request to %q was signed", base)
+		}
 	}
 }

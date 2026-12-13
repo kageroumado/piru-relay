@@ -1200,7 +1200,9 @@ func (e *env) retryAfter(c *client.Client, target string) string {
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	c.Sign(req, nil)
+	if err := c.Sign(req, nil); err != nil {
+		e.t.Fatal(err)
+	}
 	resp, err := e.srv.Client().Do(req)
 	if err != nil {
 		e.t.Fatal(err)

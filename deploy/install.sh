@@ -46,7 +46,7 @@ if healthy; then
     exit 0
 fi
 
-echo "health check failed" >&2
+echo "health check failed; the reason is in the service's log: sudo journalctl -u piru-relay -n 20" >&2
 if [ "$had_previous" = 0 ]; then
     echo "no previous binary to restore" >&2
     exit 1

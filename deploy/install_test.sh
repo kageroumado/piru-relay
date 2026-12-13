@@ -17,7 +17,7 @@ STUB
 cat >"$WORK/bin/curl" <<'STUB'
 #!/bin/bash
 grep -q '^new$' "$WORK/running" && [ "${NEW_IS_BAD:-0}" = 1 ] && exit 22
-echo '{"version":1}'
+echo '{"version":1,"auth":[2],"hosts":["relay.example.org"]}'
 STUB
 chmod +x "$WORK/bin/systemctl" "$WORK/bin/curl"
 

@@ -762,9 +762,11 @@ func (s *Server) answersTo(host string) bool {
 	return false
 }
 
-// health tells a client what it needs before its first signed request: the signature versions
-// accepted here and, for v2, the names it may sign for. A client that reached this relay under
-// a name missing from hosts would have every request refused, and learns so here.
+// health says which signature versions this relay accepts and which names it answers to, so a
+// person setting a relay up sees a wrong -host before the first refused request. It is a
+// diagnosis and never an input to signing: the answer is unauthenticated and written by the
+// relay, so a client signs for the address it dialed whatever this says, and never signs v1
+// because a relay left 2 out.
 func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
 	answer := struct {
 		Version int      `json:"version"`

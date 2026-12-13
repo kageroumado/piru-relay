@@ -42,17 +42,27 @@ func (c *Client) Mailbox() string {
 	return wire.MailboxID(c.Key.Public().(ed25519.PublicKey))
 }
 
-// signedHost is the relay's name as this client signs for it.
-func (c *Client) signedHost() string {
+// SignedHost is the relay's name as this client signs for it: Host, or the host of BaseURL.
+// It comes from the address this client dials and from nowhere else. What a relay says about
+// itself (GET /v1/health) is written by the relay, and signing for a name taken from there
+// would hand a hostile relay signatures made out to another one.
+func (c *Client) SignedHost() (string, error) {
 	if c.Host != "" {
-		return c.Host
+		return c.Host, nil
 	}
-	if u, err := url.Parse(c.BaseURL); err == nil {
-		if h, ok := wire.CanonicalHost(u.Host); ok {
-			return h
-		}
+	u, err := url.Parse(c.BaseURL)
+	if err != nil {
+		return "", fmt.Errorf("relay: base URL: %w", err)
 	}
-	return ""
+	name := u.Host
+	if u.Scheme == "http" && u.Port() == "" {
+		name += ":80"
+	}
+	host, ok := wire.CanonicalHost(name)
+	if !ok || (u.Scheme != "https" && u.Scheme != "http") {
+		return "", fmt.Errorf("relay: base URL %q has no host name to sign for", c.BaseURL)
+	}
+	return host, nil
 }
 
 // Sign adds the five authentication headers to req, whose body is body (nil for none):
@@ -66,7 +76,7 @@ func (c *Client) signedHost() string {
 //     time, nonce and host header values, and the body.
 //
 // With V1 set, Piru-Host is left out and the signature is over wire.SigningString.
-func (c *Client) Sign(req *http.Request, body []byte) {
+func (c *Client) Sign(req *http.Request, body []byte) error {
 	now := time.Now
 	if c.Now != nil {
 		now = c.Now
@@ -77,7 +87,10 @@ func (c *Client) Sign(req *http.Request, body []byte) {
 	n := wire.Encode(nonce)
 	msg := wire.SigningString(req.Method, req.URL.RequestURI(), ts, n, body)
 	if !c.V1 {
-		host := c.signedHost()
+		host, err := c.SignedHost()
+		if err != nil {
+			return err
+		}
 		msg = wire.SigningStringV2(req.Method, req.URL.RequestURI(), ts, n, host, body)
 		req.Header.Set(wire.HeaderHost, host)
 	}
@@ -85,6 +98,7 @@ func (c *Client) Sign(req *http.Request, body []byte) {
 	req.Header.Set(wire.HeaderTime, ts)
 	req.Header.Set(wire.HeaderNonce, n)
 	req.Header.Set(wire.HeaderSignature, wire.Encode(ed25519.Sign(c.Key, msg)))
+	return nil
 }
 
 // StatusError is a non-2xx answer.
@@ -112,7 +126,9 @@ func (c *Client) Do(ctx context.Context, method, target string, in, out any) err
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	c.Sign(req, body)
+	if err := c.Sign(req, body); err != nil {
+		return err
+	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		return err

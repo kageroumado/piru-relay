@@ -34,9 +34,12 @@ func TestParseConfig(t *testing.T) {
 		os.Unsetenv("PIRU_RELAY_" + name)
 	}
 
-	// A relay is started with its name, or told to take the signatures that name none.
+	// A relay is started with its name.
 	if _, err := parseConfig([]string{"-data", "/tmp/x"}); err == nil {
-		t.Error("a relay with neither -host nor -auth-v1 was accepted")
+		t.Error("a relay without -host was accepted")
+	}
+	if _, err := parseConfig([]string{"-data", "/tmp/x", "-auth-v1"}); err == nil {
+		t.Error("a relay with -auth-v1 and no -host was accepted")
 	}
 	named, err := parseConfig([]string{"-data", "/tmp/x", "-host", "Relay.Example.org:443, relay.example.org:8443"})
 	if err != nil {
@@ -48,8 +51,8 @@ func TestParseConfig(t *testing.T) {
 	if _, err := parseConfig([]string{"-data", "/tmp/x", "-host", "https://relay.example.org"}); err == nil {
 		t.Error("a URL was accepted as -host")
 	}
-	if legacy, err := parseConfig([]string{"-data", "/tmp/x", "-auth-v1"}); err != nil || !legacy.authV1 || len(legacy.hosts) != 0 {
-		t.Errorf("-auth-v1 alone: %+v, %v", legacy, err)
+	if both, err := parseConfig([]string{"-data", "/tmp/x", "-host", "relay.example.org", "-auth-v1"}); err != nil || !both.authV1 {
+		t.Errorf("-host with -auth-v1: %+v, %v", both, err)
 	}
 	t.Setenv("PIRU_RELAY_AUTH_V1", "yes")
 	if _, err := parseConfig([]string{"-data", "/tmp/x", "-host", "relay.example.org"}); err == nil {

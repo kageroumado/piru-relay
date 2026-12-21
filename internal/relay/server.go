@@ -762,17 +762,19 @@ func (s *Server) answersTo(host string) bool {
 	return false
 }
 
-// health says which signature versions this relay accepts and which names it answers to, so a
-// person setting a relay up sees a wrong -host before the first refused request. It is a
+// health says which protocol version this relay speaks, which release it is, which signature
+// versions it accepts and which names it answers to, so a person setting a relay up sees a wrong
+// -host before the first refused request. It is a
 // diagnosis and never an input to signing: the answer is unauthenticated and written by the
 // relay, so a client signs for the address it dialed whatever this says, and never signs v1
 // because a relay left 2 out.
 func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
 	answer := struct {
 		Version int      `json:"version"`
+		Release string   `json:"release"`
 		Auth    []int    `json:"auth"`
 		Hosts   []string `json:"hosts,omitempty"`
-	}{Version: 1, Auth: []int{}, Hosts: s.hosts}
+	}{Version: wire.ProtocolVersion, Release: Release, Auth: []int{}, Hosts: s.hosts}
 	if s.authV1 {
 		answer.Auth = append(answer.Auth, 1)
 	}

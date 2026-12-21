@@ -3,6 +3,8 @@ package main
 import (
 	"os"
 	"testing"
+
+	"github.com/kageroumado/piru-relay/internal/relay"
 )
 
 func TestByteSize(t *testing.T) {
@@ -95,5 +97,11 @@ func TestParseConfig(t *testing.T) {
 	t.Setenv("PIRU_RELAY_STATS_INTERVAL", "fifteen")
 	if _, err := parseConfig([]string{"-data", "/tmp/x"}); err == nil {
 		t.Error("PIRU_RELAY_STATS_INTERVAL=fifteen was accepted")
+	}
+}
+
+func TestVersionLine(t *testing.T) {
+	if got, want := versionLine(), "piru-relay "+relay.Release+" (protocol 1, auth 1 2)"; got != want {
+		t.Errorf("versionLine() = %q, want %q", got, want)
 	}
 }

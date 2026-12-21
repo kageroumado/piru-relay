@@ -284,7 +284,7 @@ func TestSignatureVerification(t *testing.T) {
 	var buf bytes.Buffer
 	_, _ = buf.ReadFrom(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != 200 || strings.TrimSpace(buf.String()) != `{"version":1,"auth":[1,2],"hosts":["relay.test"]}` {
+	if resp.StatusCode != 200 || strings.TrimSpace(buf.String()) != `{"version":1,"release":"`+Release+`","auth":[1,2],"hosts":["relay.test"]}` {
 		t.Errorf("health: %d %s", resp.StatusCode, buf.String())
 	}
 }

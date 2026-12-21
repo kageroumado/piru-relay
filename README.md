@@ -46,8 +46,34 @@ One static binary, one SQLite file, no accounts. Go 1.27.1 or later builds it:
 
 ```bash
 go run ./cmd/piru-relay -data /tmp/piru-relay-dev -host 127.0.0.1:8787
-curl -s http://127.0.0.1:8787/v1/health        # {"version":1,"auth":[2],"hosts":["127.0.0.1:8787"]}
+curl -s http://127.0.0.1:8787/v1/health        # {"version":1,"release":"1.1.0","auth":[2],"hosts":["127.0.0.1:8787"]}
 ```
+
+## Versions
+
+A relay has three version numbers. `GET /v1/health` reports all three, and so does the binary:
+
+```bash
+curl -s https://relay.example.org/v1/health    # {"version":1,"release":"1.1.0","auth":[2],"hosts":["relay.example.org"]}
+piru-relay -version                            # piru-relay 1.1.0 (protocol 1, auth 1 2)
+```
+
+| Field | What it numbers | When it changes |
+|---|---|---|
+| `version` | The protocol: the endpoints, bodies, answers and signing in [Interface](#interface) | Only when a Piru build made for the current protocol would fail against the new one. Piru refuses a relay whose protocol version it does not know |
+| `release` | This program, as MAJOR.MINOR.PATCH, tagged `vX.Y.Z` on the [releases page](https://github.com/kageroumado/piru-relay/releases) | With every release: PATCH for a fix, MINOR for an addition existing clients ignore, MAJOR when a protocol or signature version is dropped |
+| `auth` | The signature versions this relay accepts: 1 signs without the relay's name, 2 names it | When a new way to sign is added. Version 1 is on only with `-auth-v1` |
+
+Which Piru works with which relay:
+
+| Piru | Signs with | Relay |
+|---|---|---|
+| 1.19 and later | `auth` 2 | Release 1.1.0 or later, protocol 1, with `-host` set to the name Piru connects to |
+| 1.18 and older | `auth` 1 | Any release, protocol 1; from 1.1.0 only with `-auth-v1` |
+
+Piru 1.19 and later can use your relay: Settings ▸ Devices & Backup ▸ Server ▸ Your Own. The
+app reads `/v1/health` before it switches, and says so if the relay is not a Piru relay, is too
+old, or answers to another name.
 
 ## Run your own
 
@@ -77,8 +103,9 @@ script refuses a checkout with uncommitted changes.
    sudo systemctl start piru-relay
    ```
 
-Piru's released builds sync through `relay.kagerou.glass`. A debug build takes another relay
-from the launch argument `-piruRelayURL https://relay.example.org`.
+Piru syncs through `relay.kagerou.glass` until a person chooses another relay in Settings ▸
+Devices & Backup ▸ Server, from Piru 1.19. A debug build also takes one from the launch argument
+`-piruRelayURL https://relay.example.org`.
 
 ### Flags
 
@@ -192,7 +219,7 @@ The write-ahead log beside it (at most 64 MiB) can hold a copy until later write
 
 ## Interface
 
-Protocol v1. JSON bodies carry bytes as base64url without padding. `wire/` holds what both sides
+Protocol version 1 (see [Versions](#versions)). JSON bodies carry bytes as base64url without padding. `wire/` holds what both sides
 compute byte for byte, `client/` is the Go client the tests drive, which shows request signing
 step by step, and `wire/testdata/relay-auth-vector.json` and `relay-auth-v2-vector.json` are the fixtures the app's
 tests pin too.
@@ -244,7 +271,7 @@ lowercase hex SHA-256 of the body
 
 | Method and path | Body | Answer |
 |---|---|---|
-| `GET /v1/health` | | `{"version":1,"auth":[2],"hosts":["relay.example.org"]}`: the signature versions accepted and the relay's names |
+| `GET /v1/health` | | `{"version":1,"release":"1.1.0","auth":[2],"hosts":["relay.example.org"]}`: the protocol version, the relay's release, the signature versions accepted and the relay's names |
 | `POST /v1/send` | `{"to":[mailbox…],"blob":b64}` | `{}` · `{"full":[mailbox…]}` · 413 · 429 · 503 · 507 |
 | `GET /v1/inbox?wait=0…25&after=<id>` | | `{"items":[{"id","from","blob"}]}` · 503 |
 | `POST /v1/ack` | `{"ids":[…]}` | 204 |

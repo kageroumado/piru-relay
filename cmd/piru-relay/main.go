@@ -236,6 +236,16 @@ func notifiers(c config) (map[string]push.Notifier, error) {
 	return n, nil
 }
 
+// versionLine is what piru-relay -version prints: the release, the protocol version and the
+// signature versions the binary can check.
+func versionLine() string {
+	auth := make([]string, len(wire.AuthVersions))
+	for i, v := range wire.AuthVersions {
+		auth[i] = strconv.Itoa(v)
+	}
+	return fmt.Sprintf("piru-relay %s (protocol %d, auth %s)", relay.Release, wire.ProtocolVersion, strings.Join(auth, " "))
+}
+
 func main() {
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	if err := run(log); err != nil {
@@ -245,6 +255,10 @@ func main() {
 }
 
 func run(log *slog.Logger) error {
+	if len(os.Args) == 2 && (os.Args[1] == "-version" || os.Args[1] == "--version") {
+		fmt.Println(versionLine())
+		return nil
+	}
 	cfg, err := parseConfig(os.Args[1:])
 	if err != nil {
 		return err

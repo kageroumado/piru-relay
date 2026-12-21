@@ -177,14 +177,14 @@ func TestHealthNamesTheRelay(t *testing.T) {
 		return strings.TrimSpace(buf.String())
 	}
 	named := second(t, e, []string{"relay.example.org", "relay.example.org:8443"}, false)
-	if got, want := health(named.URL), `{"version":1,"auth":[2],"hosts":["relay.example.org","relay.example.org:8443"]}`; got != want {
+	if got, want := health(named.URL), `{"version":1,"release":"`+Release+`","auth":[2],"hosts":["relay.example.org","relay.example.org:8443"]}`; got != want {
 		t.Errorf("health of a named relay: %s, want %s", got, want)
 	}
 	if got, _ := deliver(t, named.URL, signFor(e, key, "GET", "/v1/inbox", "relay.example.org:8443")); got != http.StatusOK {
 		t.Errorf("a request signed for the relay's second name: %d", got)
 	}
 	unnamed := second(t, e, nil, true)
-	if got, want := health(unnamed.URL), `{"version":1,"auth":[1]}`; got != want {
+	if got, want := health(unnamed.URL), `{"version":1,"release":"`+Release+`","auth":[1]}`; got != want {
 		t.Errorf("health of a relay without a name: %s, want %s", got, want)
 	}
 	if got, body := deliver(t, unnamed.URL, signFor(e, key, "GET", "/v1/inbox", testHost)); got != http.StatusUnauthorized || body != `{"error":"host"}` {

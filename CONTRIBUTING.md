@@ -14,6 +14,9 @@ deploy/install_test.sh
 
 ## Rules
 
+- **The protocol is versioned.** A change to what a client sends or reads moves
+  `wire.ProtocolVersion`, `wire.AuthVersions` or `relay.Release` in the same commit, as
+  [AGENTS.md](AGENTS.md) says. README.md's Versions section lists them.
 - **The wire is shared with the app.** A change to the signing string, a mailbox id, an endpoint
   or an answer changes Piru's Swift and Kotlin transports too. Change `wire/`, the vector in
   `wire/testdata/` and the Interface section of README.md in the same pull request, and say

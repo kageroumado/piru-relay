@@ -31,7 +31,7 @@ func TestByteSize(t *testing.T) {
 func TestParseConfig(t *testing.T) {
 	// The environment of whoever runs the tests stays out of them.
 	for _, name := range []string{"DATA", "LISTEN", "CLIENT_IP_HEADER", "STORE_BUDGET", "MIN_FREE", "STATS_INTERVAL",
-		"APNS_KEY", "APNS_KEY_ID", "APNS_TEAM_ID", "APNS_TOPIC", "FCM_SERVICE_ACCOUNT", "HOST", "AUTH_V1"} {
+		"APNS_KEY", "APNS_KEY_ID", "APNS_TEAM_ID", "APNS_TOPIC", "FCM_SERVICE_ACCOUNT", "HOST", "AUTH_V1", "WEB_ORIGIN"} {
 		t.Setenv("PIRU_RELAY_"+name, "")
 		os.Unsetenv("PIRU_RELAY_" + name)
 	}
@@ -56,6 +56,34 @@ func TestParseConfig(t *testing.T) {
 	if both, err := parseConfig([]string{"-data", "/tmp/x", "-host", "relay.example.org", "-auth-v1"}); err != nil || !both.authV1 {
 		t.Errorf("-host with -auth-v1: %+v, %v", both, err)
 	}
+	// No page may use a relay until it is told which sites' pages.
+	if len(named.webOrigins) != 0 {
+		t.Errorf("web origins %q without the flag", named.webOrigins)
+	}
+	web, err := parseConfig([]string{"-data", "/tmp/x", "-host", "relay.example.org",
+		"-web-origin", "https://App.Example.org:443, http://localhost:5173"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(web.webOrigins) != 2 || web.webOrigins[0] != "https://app.example.org" || web.webOrigins[1] != "http://localhost:5173" {
+		t.Errorf("web origins %q", web.webOrigins)
+	}
+	for _, bad := range []string{"app.example.org", "https://app.example.org/", "https://app.example.org/app", "https://*.example.org/x", "ftp://app.example.org"} {
+		if _, err := parseConfig([]string{"-data", "/tmp/x", "-host", "relay.example.org", "-web-origin", bad}); err == nil {
+			t.Errorf("-web-origin %q was accepted", bad)
+		}
+	}
+	every, err := parseConfig([]string{"-data", "/tmp/x", "-host", "relay.example.org", "-web-origin", "*"})
+	if err != nil || len(every.webOrigins) != 1 || every.webOrigins[0] != relay.AnyOrigin {
+		t.Errorf("-web-origin *: %q, %v", every.webOrigins, err)
+	}
+	// The unit file names the sites in the environment.
+	t.Setenv("PIRU_RELAY_WEB_ORIGIN", "https://app.example.org")
+	fromEnv, err := parseConfig([]string{"-data", "/tmp/x", "-host", "relay.example.org"})
+	if err != nil || len(fromEnv.webOrigins) != 1 || fromEnv.webOrigins[0] != "https://app.example.org" {
+		t.Errorf("PIRU_RELAY_WEB_ORIGIN: %q, %v", fromEnv.webOrigins, err)
+	}
+	os.Unsetenv("PIRU_RELAY_WEB_ORIGIN")
 	t.Setenv("PIRU_RELAY_AUTH_V1", "yes")
 	if _, err := parseConfig([]string{"-data", "/tmp/x", "-host", "relay.example.org"}); err == nil {
 		t.Error("PIRU_RELAY_AUTH_V1=yes was accepted")

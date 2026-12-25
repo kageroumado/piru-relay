@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -117,6 +118,7 @@ type config struct {
 	clientIPHeader string
 	hosts          []string
 	authV1         bool
+	webOrigins     []string
 	storeBudget    byteSize
 	minFree        byteSize
 	statsInterval  time.Duration
@@ -136,6 +138,8 @@ func parseConfig(args []string) (config, error) {
 	if err != nil {
 		return c, err
 	}
+	var origins string
+	fs.StringVar(&origins, "web-origin", envString("PIRU_RELAY_WEB_ORIGIN", ""), "a site whose pages may use this relay from a browser, such as https://app.example.org (several are separated by commas; * allows every site); none by default ($PIRU_RELAY_WEB_ORIGIN)")
 	fs.BoolVar(&c.authV1, "auth-v1", authV1, "also accept requests signed without a host, from Piru 1.18 and older; such a signature is valid on every relay that accepts them ($PIRU_RELAY_AUTH_V1)")
 	// A value in the environment that does not parse is an error, as it is on the command
 	// line: a default taken in its place would leave the operator's limit unset without a word.
@@ -180,6 +184,16 @@ func parseConfig(args []string) (config, error) {
 	// Without a name no v2 request is accepted, and v2 is all a current client sends.
 	if len(c.hosts) == 0 {
 		return c, errors.New("-host is required: the name clients reach this relay by, such as relay.example.org ($PIRU_RELAY_HOST)")
+	}
+	for _, origin := range strings.Split(origins, ",") {
+		if origin = strings.TrimSpace(origin); origin == "" {
+			continue
+		}
+		canonical, ok := relay.CanonicalOrigin(origin)
+		if !ok {
+			return c, fmt.Errorf("-web-origin %q is not an origin: https://name with an optional :port and nothing after it, or *", origin)
+		}
+		c.webOrigins = append(c.webOrigins, canonical)
 	}
 	host, _, err := net.SplitHostPort(c.listen)
 	if err != nil {
@@ -296,6 +310,7 @@ func run(log *slog.Logger) error {
 		ClientIPHeader: cfg.clientIPHeader,
 		Hosts:          cfg.hosts,
 		AuthV1:         cfg.authV1,
+		WebOrigins:     cfg.webOrigins,
 		Pusher:         dispatcher,
 		Logger:         log,
 		FreeBytes:      free,
@@ -342,7 +357,11 @@ func run(log *slog.Logger) error {
 	if cfg.authV1 {
 		log.Warn("-auth-v1 is on: requests signed without a host are accepted, and such a signature is valid on every relay that accepts them")
 	}
+	if slices.Contains(cfg.webOrigins, relay.AnyOrigin) {
+		log.Warn("-web-origin * is on: the pages of every site can use this relay, and a page sends from each of its visitors' addresses, which the per-address limits do not bound")
+	}
 	log.Info("piru-relay starting", "listen", cfg.listen, "hosts", strings.Join(cfg.hosts, ","), "auth_v1", cfg.authV1,
+		"web_origins", strings.Join(cfg.webOrigins, ","),
 		"client_ip_header", cfg.clientIPHeader,
 		"store_budget", cfg.storeBudget.String(), "min_free", cfg.minFree.String(),
 		"apns", ns[push.PlatformAPNs] != nil, "fcm", ns[push.PlatformFCM] != nil)

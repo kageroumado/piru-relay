@@ -214,8 +214,12 @@ type Options struct {
 	// AuthV1 also accepts requests signed without a host (auth v1). Such a signature verifies
 	// on every relay that accepts v1, so it is for clients older than v2 only.
 	AuthV1 bool
-	Pusher Pusher
-	Logger *slog.Logger
+	// WebOrigins are the origins whose pages may use this relay from a browser, each as
+	// CanonicalOrigin spells it, or AnyOrigin for every site. With none, no page can send a
+	// signed request.
+	WebOrigins []string
+	Pusher     Pusher
+	Logger     *slog.Logger
 	// FreeBytes reports the space left on the data directory's file system; nil skips the
 	// MinFreeBytes check.
 	FreeBytes func() (int64, error)
@@ -229,6 +233,7 @@ type Server struct {
 	ipHeader string
 	hosts    []string
 	authV1   bool
+	origins  webOrigins
 	pusher   Pusher
 	log      *slog.Logger
 	free     func() (int64, error)
@@ -265,6 +270,8 @@ type counters struct {
 	// authV1 counts accepted requests signed without a host: when it stays at zero, no client
 	// older than v2 is left and AuthV1 can be turned off.
 	authV1 atomic.Int64
+	// web counts requests from pages at an allowed origin, preflights included.
+	web atomic.Int64
 	// headerUnread counts requests whose configured client-address header was absent or held
 	// no address: those callers all share the proxy's own rate-limit key.
 	headerUnread atomic.Int64
@@ -315,7 +322,7 @@ func New(o Options) *Server {
 	}
 	s := &Server{
 		store: o.Store, clock: o.Clock, lim: lim, ipHeader: o.ClientIPHeader,
-		hosts: o.Hosts, authV1: o.AuthV1,
+		hosts: o.Hosts, authV1: o.AuthV1, origins: newWebOrigins(o.WebOrigins),
 		pusher: o.Pusher, log: o.Logger, free: o.FreeBytes,
 		started:    o.Clock.Now().Unix(),
 		mux:        http.NewServeMux(),
@@ -348,14 +355,26 @@ func New(o Options) *Server {
 	return s
 }
 
-// ServeHTTP applies the per-IP request limit and routes.
+// ServeHTTP applies the per-IP request limit and routes. A page at an allowed origin can read
+// every answer, a refusal included.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.stats.requests.Add(1)
 	w.Header().Set("Cache-Control", "no-store")
+	fromPage := s.origins.allow(w, r)
+	if fromPage {
+		s.stats.web.Add(1)
+	}
 	if s.ipHeader != "" {
 		if _, ok := s.headerAddr(r); !ok {
 			s.stats.headerUnread.Add(1)
 		}
+	}
+	// Answered before the limit: a browser shows a refused preflight to its page as a network
+	// failure with no status, so the refusal goes on the request that follows, where the page
+	// can read it. The answer is fixed and reads nothing.
+	if fromPage && isPreflight(r) {
+		answerPreflight(w)
+		return
 	}
 	if !s.ipReq.allow(s.clientKeys(r)) {
 		s.tooMany(w, refusedIPRate)
@@ -933,6 +952,7 @@ func (s *Server) LogStats() {
 		"requests", s.stats.requests.Load(),
 		"auth_failures", s.stats.authFailures.Load(),
 		"auth_v1", s.stats.authV1.Load(),
+		"web", s.stats.web.Load(),
 		"sends", s.stats.sends.Load(),
 		"delivered", s.stats.delivered.Load(),
 		"acked", s.stats.acked.Load(),

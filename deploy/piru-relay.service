@@ -23,6 +23,10 @@ Restart=on-failure
 RestartSec=5
 TimeoutStopSec=40
 
+# Web clients. A page may use this relay from a browser only when its site is named here
+# (README.md, "Browsers"); several sites are separated by commas.
+#Environment=PIRU_RELAY_WEB_ORIGIN=https://app.example.org
+
 # Storage. The defaults suit a host with about 25 GB of disk: the database stays under 6 GiB
 # and a send must leave 4 GiB free on the file system.
 #Environment=PIRU_RELAY_STORE_BUDGET=6GiB

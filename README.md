@@ -46,7 +46,7 @@ One static binary, one SQLite file, no accounts. Go 1.27.1 or later builds it:
 
 ```bash
 go run ./cmd/piru-relay -data /tmp/piru-relay-dev -host 127.0.0.1:8787
-curl -s http://127.0.0.1:8787/v1/health        # {"version":1,"release":"1.1.0","auth":[2],"hosts":["127.0.0.1:8787"]}
+curl -s http://127.0.0.1:8787/v1/health        # {"version":1,"release":"1.2.0","auth":[2],"hosts":["127.0.0.1:8787"]}
 ```
 
 ## Versions
@@ -54,8 +54,8 @@ curl -s http://127.0.0.1:8787/v1/health        # {"version":1,"release":"1.1.0",
 A relay has three version numbers. `GET /v1/health` reports all three, and so does the binary:
 
 ```bash
-curl -s https://relay.example.org/v1/health    # {"version":1,"release":"1.1.0","auth":[2],"hosts":["relay.example.org"]}
-piru-relay -version                            # piru-relay 1.1.0 (protocol 1, auth 1 2)
+curl -s https://relay.example.org/v1/health    # {"version":1,"release":"1.2.0","auth":[2],"hosts":["relay.example.org"]}
+piru-relay -version                            # piru-relay 1.2.0 (protocol 1, auth 1 2)
 ```
 
 | Field | What it numbers | When it changes |
@@ -70,6 +70,8 @@ Which Piru works with which relay:
 |---|---|---|
 | 1.19 and later | `auth` 2 | Release 1.1.0 or later, protocol 1, with `-host` set to the name Piru connects to |
 | 1.18 and older | `auth` 1 | Any release, protocol 1; from 1.1.0 only with `-auth-v1` |
+
+A client in a web page needs release 1.2.0 or later, started with `-web-origin` naming its site.
 
 Piru 1.19 and later can use your relay: Settings ▸ Devices & Backup ▸ Server ▸ Your Own. The
 app reads `/v1/health` before it switches, and says so if the relay is not a Piru relay, is too
@@ -117,6 +119,7 @@ Each flag is also read from its environment variable; the flag wins.
 | `-listen` | `PIRU_RELAY_LISTEN` | `127.0.0.1:8787` |
 | `-host` | `PIRU_RELAY_HOST` | required; the name clients reach the relay by, such as `relay.example.org` |
 | `-auth-v1` | `PIRU_RELAY_AUTH_V1` | off |
+| `-web-origin` | `PIRU_RELAY_WEB_ORIGIN` | none: no web page can use the relay |
 | `-client-ip-header` | `PIRU_RELAY_CLIENT_IP_HEADER` | none: the socket peer is the caller |
 | `-store-budget` | `PIRU_RELAY_STORE_BUDGET` | `6GiB` |
 | `-min-free` | `PIRU_RELAY_MIN_FREE` | `4GiB` |
@@ -135,6 +138,14 @@ Each flag is also read from its environment variable; the flag wins.
 - **`-auth-v1`** also accepts requests signed without a name, which Piru 1.18 and older send.
   Such a signature is valid on every relay that accepts them, so leave it off unless those
   builds use your relay. The stats line counts them as `auth_v1`.
+- **`-web-origin`** names the sites whose pages may use the relay from a browser, each as
+  the browser names it: `https://app.example.org`, with `:port` unless it is the scheme's own,
+  and nothing after it. Several are separated by commas. A browser sends a page's signed
+  request only to a relay that names the page's site ([Browsers](#browsers)), so a web client
+  works with your relay once its site is listed here. `*` allows every site. Name the sites
+  instead where you can: the relay's limits count by address, and a page open in many browsers
+  sends from each visitor's address, so a site you did not choose could fill the relay through
+  its visitors. The stats line counts requests from allowed pages as `web`.
 - **`-client-ip-header`** names the header your reverse proxy sets to the caller's address
   (`X-Forwarded-For` from Caddy, `CF-Connecting-IP` behind Cloudflare). The relay rate-limits by
   the last address in it and accepts the flag only with a loopback `-listen`. Whoever can reach
@@ -267,11 +278,40 @@ lowercase hex SHA-256 of the body
   no later than 2 s after the process started gets 503 with `Retry-After`.
 - A public key of small order is refused with 401.
 
+### Browsers
+
+A client that runs in a web page signs requests as any other does. The browser adds an
+`Origin` header, and sends the request only after the relay has answered a preflight
+(`OPTIONS` on the same path) that allows it. A relay started with
+[`-web-origin`](#flags) answers pages of the sites it names:
+
+| Header in the answer | Value |
+|---|---|
+| `Access-Control-Allow-Origin` | The page's origin, or `*` on a relay that allows every site |
+| `Access-Control-Expose-Headers` | `Piru-Server-Time, Retry-After` |
+| `Access-Control-Allow-Methods`, on a preflight | `GET, POST, PUT, DELETE` |
+| `Access-Control-Allow-Headers`, on a preflight | `Piru-Key, Piru-Time, Piru-Nonce, Piru-Host, Piru-Signature, Content-Type` |
+| `Access-Control-Max-Age`, on a preflight | `86400` |
+
+- Every answer to an allowed page carries the first two, a 401, 429 or 503 included, so the
+  page can read `Piru-Server-Time` and `Retry-After`.
+- A preflight is answered with 204 and is not counted against the address's limit: a browser
+  shows its page a refused preflight as a network failure with no status, so a 429 comes on
+  the request itself, where the page can read it. A browser keeps a preflight's answer per
+  address, query included, so a long-poll that repeats the same `after` asks once.
+- A page of any other site gets no such header, and its preflight is refused (405).
+- An answer the reverse proxy makes itself, such as a 502 while the relay restarts, carries
+  none of these headers, and the page sees a network failure.
+- The relay sets no cookie and reads none. `Piru-Host` is still the relay's name, taken from
+  the address the page dials.
+- A browser has no push token to register. A page reads its inbox by long-polling while it is
+  open, and on opening.
+
 ### Endpoints
 
 | Method and path | Body | Answer |
 |---|---|---|
-| `GET /v1/health` | | `{"version":1,"release":"1.1.0","auth":[2],"hosts":["relay.example.org"]}`: the protocol version, the relay's release, the signature versions accepted and the relay's names |
+| `GET /v1/health` | | `{"version":1,"release":"1.2.0","auth":[2],"hosts":["relay.example.org"]}`: the protocol version, the relay's release, the signature versions accepted and the relay's names |
 | `POST /v1/send` | `{"to":[mailbox…],"blob":b64}` | `{}` · `{"full":[mailbox…]}` · 413 · 429 · 503 · 507 |
 | `GET /v1/inbox?wait=0…25&after=<id>` | | `{"items":[{"id","from","blob"}]}` · 503 |
 | `POST /v1/ack` | `{"ids":[…]}` | 204 |

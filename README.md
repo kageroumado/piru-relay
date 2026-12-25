@@ -24,6 +24,9 @@ device picks them up.
 
 [What the relay sees](#what-the-relay-sees) has the full table.
 
+What Piru's devices say to each other through the relay, for anyone writing another client, is
+in [docs/protocol](docs/protocol/README.md).
+
 ```mermaid
 sequenceDiagram
     participant A as Device A
@@ -371,4 +374,6 @@ The relay tests run a real server over HTTP with the Go client and an injectable
 
 ## License
 
-GPL-3.0-only, like Piru.
+The program is GPL-3.0-only, like Piru. The protocol description in `docs/protocol` is
+CC BY 4.0 and its test vectors are CC0, and anyone may implement the protocol under any
+license ([details](docs/protocol/README.md#license)).

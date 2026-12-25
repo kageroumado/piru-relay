@@ -20,8 +20,9 @@ Every change to the protocol updates, in the same commit:
 | A fix that changes nothing a client sees | Raise PATCH in `Release` |
 
 `Release` is in `internal/relay/version.go`. With any of these, also update README.md (the
-Versions tables and the Interface section), the vectors in `wire/testdata/` when signing changes,
-and the health tests that pin the answer.
+Versions tables and the Interface section), the vectors in `wire/testdata/` when signing changes
+(`docs/protocol/vectors/` holds a copy of the v2 file), part 1 of `docs/protocol` where it
+restates the change, and the health tests that pin the answer.
 
 When you cannot tell whether a change breaks an existing client, treat it as breaking and ask.
 

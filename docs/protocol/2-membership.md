@@ -194,9 +194,9 @@ with every kind.
 - A removed device still signed into the owner's Apple Account can join again once an
   admission key is current. The pause after a removal is there so the owner signs that device
   out first.
-- The pause is skipped when the removed device named its platform as Android, since such a
-  device never held the account's key. A modified client signed into the owner's Apple
-  Account that names itself Android can therefore join again after its removal.
+- Every removal pauses, whatever platform the removed device named. The platform is the
+  device's own word, so a client cannot exempt itself by naming a platform with no Apple
+  Account.
 
 ## Test vectors
 

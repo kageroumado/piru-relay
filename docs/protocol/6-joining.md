@@ -82,6 +82,13 @@ bytes, `owner` is empty or a clean name, each count is 0 to 100,000,000, `hasRec
 whenever a count is above 0, and a `sharing` has a 32-byte key, a non-empty clean name and an
 avatar of at most 64 bytes. `sharing` is left out when there is none.
 
+The JSON may also carry `"confirms":true`, which says the side posts and waits for
+`confirmed` (below), and `"pad":"<spaces>"`. A reader ignores `pad` and any key it does not
+know. A Piru build that sends `confirms` pads every box to exactly 1,280 bytes, so its
+length tells the relay nothing about the name or the counts; earlier builds send boxes of
+their natural length. The holdings that `T` and the commits cover are the `lp` form above, which has no
+`confirms` or `pad`.
+
 ## The slot
 
 The slot is the relay's `/v1/join/{slot}`: two mailboxes, eight messages, ten minutes.
@@ -149,6 +156,27 @@ records, whether to merge the two journals.
 
 A new device may go on with no question only when both MACs checked out, its own camera read
 the code from the other device's screen, and it holds no record a join would merge.
+
+When both holdings carry `confirms`, the old device admits only after it has read the new
+device's yes. After its person's yes the new device posts
+
+```json
+{"confirmed":{"_0":"<box>"}}
+```
+
+a 60-byte box: ChaCha20-Poly1305 over `T`, under
+
+```
+confirmKey = HKDF-SHA256(ikm  = X25519(own agreement key, the other's agreement key) [ ‖ secret ],
+                         salt = T,
+                         info = "glass.kagerou.piru.sync.join.confirmed.v1\n" ‖ "new")
+```
+
+The old device waits for a `confirmed` from the new device's mailbox that opens to `T`,
+passing over anything else, and only then signs the admission. Once the new device has
+posted it, the join goes on to its end on that side: a post whose answer was lost is looked
+for in the slot rather than repeated, and the new device no longer spends the slot on a
+cancel. Without `confirms` on both sides, the old device admits on its own person's yes.
 
 When the two journals are two people's, either side can end the join as a share: the owners
 pair as people from the sharing identities in their holdings, and no device is admitted. The

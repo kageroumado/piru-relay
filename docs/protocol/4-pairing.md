@@ -158,6 +158,12 @@ The envelope is sealed to the one other person, and its plaintext is
 `avatarKind` is `monogram` or `emoji`. `photo` is optional base64 of an image file of at most
 65,536 bytes and 2,048 pixels a side; a client sends a square JPEG or PNG of at most 256.
 
+A card may also carry `"heard"`: base64 of the SHA-256 of the recipient's own card as the
+sender holds it, computed over that card's content with `heard` left out, or empty when it
+holds none. A sender whose recipient's cards carry `heard` sends its card again, at most
+three times and twenty hours apart, until the recipient's `heard` names it. A recipient that
+never sends `heard` gets each card once. A reader ignores `heard` when it does not use it.
+
 A reader accepts a blob in a link mailbox only when the envelope's `sender.id` and
 `sender.key` are those of the person filed there, it opens, and `purpose` is exactly that
 text. Everything else is acknowledged and dropped. A message can arrive more than once.
